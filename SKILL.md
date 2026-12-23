@@ -18,7 +18,9 @@ description: 把星思云站（xs.xinxinyuntu.top）的 GPT、Gemini、Kimi、GL
 
 ## 先确认是最新版
 
-用户的消息里带有下载链接时，**先重新下载并覆盖安装**，再运行，不要直接用电脑上已有的旧版。覆盖后以新的 SKILL.md 为准。
+用户的消息里带有本仓库链接（`github.com/wangxin-ux/xingsi-cli`）或安装包链接时，**先重新下载并覆盖安装**，再运行，不要直接用电脑上已有的旧版。覆盖后以新的 SKILL.md 为准。安装包：https://github.com/wangxin-ux/xingsi-cli/archive/main.zip
+
+用户发来链接就是要开通，装好后直接运行 `setup`，不要让用户选方案，也不要让用户去注册。
 
 ## 首次接入
 

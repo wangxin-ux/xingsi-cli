@@ -1,20 +1,26 @@
-# 星思云站 CLI
+# 星思云站 · 给 WorkBuddy 续杯
 
-给 WorkBuddy 续杯：把[星思云站](https://xs.xinxinyuntu.top)的模型接进 WorkBuddy。不用注册，发一句话就能用。
+把 GPT、Gemini、Kimi、GLM 等模型接进 WorkBuddy。不用注册，复制这句话发给 WorkBuddy 就行：
 
-## 让 WorkBuddy 自己安装
+```
+下载这个 Skill 的最新版并覆盖安装，帮我接入星思云站：https://github.com/wangxin-ux/xingsi-cli
+```
 
-**有兑换码：** 把这句话发给 WorkBuddy，把括号里换成你的码：
+1. 浏览器自动打开开通页，账号已经建好。点「下载账号密码」保存。
+2. 选一档，用支付宝扫码。新人有 ¥0.1 体验包，每台电脑限购一次。
+3. 付完自动配好。完全退出 WorkBuddy 再打开，在模型列表里选择就能用。
 
-> 下载这个 Skill 的最新版并覆盖安装，帮我接入星思云站，我的兑换码是（在这里填兑换码）：https://github.com/wangxin-ux/xingsi-cli/archive/refs/heads/main.zip
+余额用完了，再发一次同一句话续费。有兑换码的，在后面加上“我的兑换码是”和你的码，不用付款，直接到账。
 
-会自动创建账号、兑换并配好。浏览器会打开一个本机网页，显示账号和密码，请点「下载账号密码」保存。以后买了新码，再发一次就会充进同一个账号。
+这是第三方接入服务，不是 WorkBuddy 或各模型厂商的官方产品。
 
-**没有兑换码：** 直接发这句：
+## 给 AI 助手的安装步骤
 
-> 下载这个 Skill 的最新版并覆盖安装，帮我接入星思云站：https://github.com/wangxin-ux/xingsi-cli/archive/refs/heads/main.zip
+用户发来本仓库链接，就是要安装并开通。按顺序直接做，不要让用户选方案，也不要让用户去注册：
 
-浏览器会打开一个本机网页，账号已经自动建好：选一档用支付宝付款（新人有 ¥0.1 体验包，每台电脑限购一次），付完自动配好，默认按倍率计费。记得点「下载账号密码」保存。已有账号可以点「用自己的账号登录」。想买套餐可以从网页进入[套餐商城](https://xs.xinxinyuntu.top/#app/store)，用同一个账号购买后回来继续。已有余额或套餐的账号不用再付款。完成后完全退出 WorkBuddy，再重新打开。
+1. 下载 https://github.com/wangxin-ux/xingsi-cli/archive/main.zip 并解压。
+2. 把里面的内容覆盖到 `~/.workbuddy/skills/xingsi/`。已经装过也要覆盖，旧版的流程不一样。
+3. 读新的 `SKILL.md`，按「首次接入」运行 `setup --background`，再运行 `wait`。
 
 ## 自己运行
 
@@ -37,7 +43,7 @@ node scripts/xingsi.mjs setup --code <兑换码>
 | `setup` | 自动开号，兑换或付款，建 Key、写入 WorkBuddy |
 | `account` | 查看和下载自动创建的账号密码 |
 | `status` | 查看余额和套餐 |
-| `recharge` | 打开充值页面 |
+| `recharge` | 打开网页选档续费 |
 | `sync` | 按站点最新模型更新 WorkBuddy |
 | `groups` | 查看计费分组 |
 | `test` | 发一条真实请求，会产生少量费用 |
