@@ -1,14 +1,7 @@
 // setup 在本机打开的网页。只由 127.0.0.1 提供，账号密码经本机进程直接发往站点。
 const esc = text => String(text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-export function page({ nonce, site, base, code, amount, signedIn, groups, group, verify, open }) {
-  const options = groups.map(g =>
-    `<option value="${esc(g.id)}"${g.id === group ? ' selected' : ''}>${esc(g.name)}（${g.count} 个模型）</option>`).join('');
-  const price = `¥${amount}`;
-  return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(site)} · 配置 WorkBuddy</title>
-<style nonce="${nonce}">
+const CSS = `
 :root{color-scheme:light dark;--bg:#f3f4f1;--card:#fff;--text:#1d211c;--muted:#626a60;--line:#d5d9d1;--main:#1f6b4a;--on:#fff;--bad:#b3261e}
 @media(prefers-color-scheme:dark){:root{--bg:#141714;--card:#1d211d;--text:#e8ebe5;--muted:#a0a89d;--line:#3a413a;--main:#7fd0a5;--on:#10251a;--bad:#ffb4ab}}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -25,11 +18,32 @@ button:disabled{opacity:.55;cursor:default}
 .row{display:flex;gap:8px;align-items:flex-end;margin-bottom:14px}.row label{flex:1;margin:0;min-width:0}.row button{white-space:nowrap}
 #error{color:var(--bad);margin:14px 0 0}#error:empty{display:none}
 #offer{border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:14px}#offer p{margin:4px 0 0;font-size:14px}
-#starter{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--main);border-radius:8px;padding:14px 16px;margin-bottom:14px}#starter strong{font-size:26px;line-height:1.2}
+main.wide{max-width:1180px;padding:32px 36px}
+.brand{font-weight:700;margin:0 0 14px;color:var(--text)}.who{padding-bottom:18px;border-bottom:1px solid var(--line)}
+#packs{display:grid;grid-template-columns:repeat(auto-fit,minmax(196px,1fr));gap:14px;border:0;margin:0 0 22px;padding:0}
+.pack{position:relative;display:block;margin:0;padding:18px 16px;border:1px solid var(--line);border-radius:14px;cursor:pointer;background:var(--bg)}
+.pack:has(:checked){border-color:var(--main);box-shadow:inset 0 0 0 1px var(--main);background:var(--card)}
+.pack input{position:absolute;top:18px;right:16px;width:20px;height:20px;margin:0;padding:0;accent-color:var(--main)}
+.pack b{display:inline-block;margin-right:26px;padding:2px 10px;border-radius:99px;background:var(--line);font-size:12.5px;line-height:1.6}
+.pack:has(:checked) b{background:var(--main);color:var(--on)}
+.pack .price{display:block;margin-top:10px;font-size:30px;font-weight:700;line-height:1.25}.pack .points{display:block;font-size:17px;font-weight:600}
+.pack .credit{display:block;color:var(--muted);padding-bottom:12px;border-bottom:1px solid var(--line)}.pack .title{display:block;margin:12px 0 8px;font-weight:600}
+.pack .line{display:block;color:var(--muted);padding-left:20px;position:relative}.pack .line::before{content:"✓";position:absolute;left:0;color:var(--main)}
+.checkout{display:flex;gap:14px;align-items:center;border-top:1px solid var(--line);padding-top:20px}.checkout span{padding:10px 22px;border:1px solid var(--main);border-radius:8px;color:var(--main);font-weight:600;white-space:nowrap}
+.note{margin:12px 0 0;font-size:13.5px}
+@media(max-width:560px){body{padding:12px}main.wide{padding:22px 18px}.checkout{flex-direction:column;align-items:stretch;text-align:center}}
 #qr{text-align:center;margin-top:16px}#qr-image{width:220px;max-width:100%;margin:0 auto 10px;background:#fff;border-radius:8px;overflow:hidden}#qr-image svg{display:block;width:100%;height:auto}#qr p{margin:4px 0;font-size:14px}
 a,.link{color:var(--main);text-underline-offset:3px}.link{padding:0;border:0;text-decoration:underline}
 .other{margin:20px 0 14px;font-size:14px}details{border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-size:14px}details form{margin-top:12px}
-</style></head><body><main>
+`;
+
+export function page({ nonce, site, base, code, signedIn, groups, group, verify, open }) {
+  const options = groups.map(g =>
+    `<option value="${esc(g.id)}"${g.id === group ? ' selected' : ''}>${esc(g.name)}（${g.count} 个模型）</option>`).join('');
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(site)} · 配置 WorkBuddy</title>
+<style nonce="${nonce}">${CSS}</style></head><body><main>
 <section id="auth">
 <h1>把${esc(site)}接入 WorkBuddy</h1>
 <p>登录后会自动创建 Key 并写好配置。密码只发送到 ${esc(new URL(base).host)}，不会保存在电脑上。</p>
@@ -41,13 +55,15 @@ a,.link{color:var(--main);text-underline-offset:3px}.link{padding:0;border:0;tex
 <button class="main" id="auth-submit"></button>
 </form></section>
 <section id="buy" hidden>
-<h1>先充值，再开始使用</h1>
-<p>充值金额进入你的账户余额，用多少扣多少。付款后自动进入下一步。</p>
-<div id="starter"><span>首充包</span><strong>${esc(price)}</strong></div>
-<button class="main" id="pay">支付宝付款 ${esc(price)}</button>
+<div class="brand">${esc(site)}</div>
+<h1>完成绑定并开通使用</h1>
+<p class="who">WorkBuddy 接入 · <span id="who"></span></p>
+<fieldset id="packs" aria-label="选择充值档位"></fieldset>
+<div class="checkout" id="checkout"><span>支付宝</span><button class="main" id="pay"></button></div>
+<p class="note" id="pay-note">付款后进入你的网站钱包，按实际用量扣减，不自动续费。积分为展示单位，以到账余额为准。</p>
 <div id="qr" hidden><div id="qr-image"></div><p id="qr-hint"></p><a id="qr-link" target="_blank" rel="noopener noreferrer"></a><p id="qr-state" role="status"></p></div>
 <p class="other">想买套餐？<a href="${esc(base)}/#app/store" target="_blank" rel="noopener noreferrer" id="store">前往套餐商城</a>，用同一个账号登录购买，买完回到这里。<button type="button" class="link" id="recheck">我已购买，继续</button></p>
-<details id="code-box"${code ? ' open' : ''}><summary>我有兑换码</summary>
+<details id="code-box"${code ? ' open' : ''}><summary>我有体验兑换码</summary>
 <form id="code-form"><label>兑换码<input name="code" value="${esc(code)}" autocomplete="off" spellcheck="false" maxlength="100" required></label>
 <div id="offer" hidden><strong></strong><div></div></div>
 <button id="code-submit">查看兑换内容</button></form></details>
@@ -97,12 +113,15 @@ function setMode(next) {
 }
 function show(id) {
   for (const s of ['auth', 'buy', 'plan', 'done']) $(s).hidden = s !== id;
+  document.querySelector('main').classList.toggle('wide', id === 'buy');
 }
 function advance(state) {
   if (!state.ready) {
     show('buy');
-    $('pay').hidden = !state.canPay || !$('qr').hidden;
-    if (!state.canPay) $('error').textContent = '支付宝充值暂未开放，请用兑换码或联系客服。';
+    $('who').textContent = state.email;
+    if (!$('packs').children.length) drawPacks(state.packs);
+    $('checkout').hidden = $('pay-note').hidden = !state.packs.length;
+    if (!state.packs.length) $('error').textContent = '支付宝充值暂未开放，请用兑换码或联系客服。';
     return false;
   }
   clearTimeout(timer);
@@ -115,13 +134,34 @@ function advance(state) {
   show('plan');
   return true;
 }
+function el(tag, cls, text) {
+  return Object.assign(document.createElement(tag), {className: cls, textContent: text});
+}
+function drawPacks(packs) {
+  $('packs').replaceChildren(...packs.map((p, i) => {
+    const card = el('label', 'pack', '');
+    const radio = Object.assign(document.createElement('input'), {type: 'radio', name: 'pack', value: p.id, checked: i === 0});
+    card.dataset.pay = p.pay;
+    card.append(radio, el('b', '', p.tag + (p.bonus ? ' · 加赠 ' + p.bonus + '%' : '')), el('span', 'price', '¥' + p.pay),
+      el('span', 'points', p.points.toLocaleString('en-US') + ' 积分'), el('span', 'credit', '到账余额 ¥' + p.credit),
+      el('span', 'title', p.title), ...p.lines.map(t => el('span', 'line', t)));
+    radio.onchange = () => { $('qr').hidden = true; $('error').textContent = ''; payLabel(); };
+    return card;
+  }));
+  payLabel();
+}
+function payLabel() {
+  const card = document.querySelector('.pack:has(:checked)');
+  if (card) $('pay').textContent = '支付 ¥' + card.dataset.pay + ' 并激活本机';
+  $('checkout').hidden = !card;
+}
 function watch() {
   clearTimeout(timer);
   timer = setTimeout(async () => {
     try {
       const state = await post('paid', {});
       if (state.closed) {
-        $('qr').hidden = true; $('pay').hidden = false;
+        $('qr').hidden = true; $('checkout').hidden = false;
         $('error').textContent = '这笔订单已关闭，没有扣款，请重新付款。';
         return;
       }
@@ -153,14 +193,16 @@ authForm.onsubmit = e => {
   });
 };
 $('pay').onclick = () => run($('pay'), '正在生成付款码…', async () => {
-  const order = await post('pay', {});
+  const chosen = document.querySelector('.pack input:checked').value;
+  const order = await post('pay', {pack: chosen});
+  if (document.querySelector('.pack input:checked').value !== chosen) return; // 生成期间换了档位
   $('qr-image').innerHTML = order.svg || '';
   $('qr-image').hidden = !order.svg;
   $('qr-hint').textContent = '请用支付宝' + (order.svg ? '扫码' : '') + '支付 ¥' + order.amount;
   $('qr-link').href = order.link;
   $('qr-link').textContent = order.svg ? '在手机上？点这里打开支付宝' : '打开支付宝收银台';
   $('qr-state').textContent = '等待付款，付完会自动继续…';
-  $('qr').hidden = false; $('pay').hidden = true;
+  $('qr').hidden = false; $('checkout').hidden = true;
   watch();
 });
 $('recheck').onclick = () => run($('recheck'), '正在查询…', async () => {
@@ -201,5 +243,37 @@ planForm.onsubmit = e => {
 };
 setMode(${open ? "'register'" : "'login'"});
 ${signedIn ? "post('account', {}).then(advance, e => { $('error').textContent = e.message; });" : ''}
+</script></body></html>`;
+}
+
+// 自动创建的账号：查看、复制、下载
+export function accountPage({ nonce, base, accounts, message }) {
+  const row = (label, value) => `<div class="cred"><span>${label}</span><code>${esc(value)}</code><button type="button" data-copy="${esc(value)}">复制</button></div>`;
+  const block = a => `<div class="account">${row('账号', a.email)}${row('密码', a.password)}</div>`;
+  const [latest, ...older] = accounts;
+  return `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>您的星思云站账号</title>
+<style nonce="${nonce}">${CSS}
+.account{border:1px solid var(--main);border-radius:8px;margin-bottom:16px}
+.cred{display:flex;align-items:center;gap:12px;padding:12px 14px}.cred+.cred{border-top:1px solid var(--line)}
+.cred span{color:var(--muted);font-size:14px;white-space:nowrap}.cred code{flex:1;min-width:0;font:600 16px/1.5 Consolas,Menlo,monospace;overflow-wrap:anywhere}
+.cred button{padding:5px 12px;font-size:14px;white-space:nowrap}
+a.main{display:block;text-align:center;padding:11px 16px;border-radius:8px;background:var(--main);color:var(--on);font-weight:600;text-decoration:none}
+.after{margin:16px 0 0;font-size:14px}details{margin-top:18px}details .account{margin-top:12px;border-color:var(--line)}
+</style></head><body><main>
+<h1>${esc(message)}</h1>
+<p>登录网站查余额、充值、买套餐时要用到。这个账号没有绑定邮箱，忘记密码只能联系客服。</p>
+${block(latest)}
+<a class="main" href="download" download>下载账号密码</a>
+<p class="after">登录网址：<a href="${esc(base)}/#app/overview" target="_blank" rel="noopener noreferrer">${esc(new URL(base).host)}</a></p>
+${older.length ? `<details><summary>这台电脑上以前创建的账号（${older.length}）</summary>${older.map(block).join('')}</details>` : ''}
+</main>
+<script nonce="${nonce}">
+document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '已复制'; }
+  catch { b.textContent = '请手动复制'; }
+  setTimeout(() => { b.textContent = '复制'; }, 1500);
+});
 </script></body></html>`;
 }
