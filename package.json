@@ -1,0 +1,10 @@
+{
+  "name": "xingsi-cli",
+  "version": "1.0.0",
+  "description": "星思云站 CLI：注册、兑换、建 Key，一步接入 WorkBuddy",
+  "type": "module",
+  "bin": { "xingsi": "scripts/xingsi.mjs" },
+  "files": ["scripts", "SKILL.md"],
+  "engines": { "node": ">=18.19" },
+  "homepage": "https://xs.xinxinyuntu.top"
+}
