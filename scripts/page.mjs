@@ -37,7 +37,7 @@ a,.link{color:var(--main);text-underline-offset:3px}.link{padding:0;border:0;tex
 .other{margin:20px 0 14px;font-size:14px}details{border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-size:14px}details form{margin-top:12px}
 `;
 
-export function page({ nonce, site, base, code, signedIn, groups, group, verify, open }) {
+export function page({ nonce, site, base, code, signedIn, message, fixed, groups, group, verify, open }) {
   const options = groups.map(g =>
     `<option value="${esc(g.id)}"${g.id === group ? ' selected' : ''}>${esc(g.name)}（${g.count} 个模型）</option>`).join('');
   return `<!doctype html>
@@ -57,7 +57,7 @@ export function page({ nonce, site, base, code, signedIn, groups, group, verify,
 <section id="buy" hidden>
 <div class="brand">${esc(site)}</div>
 <h1>完成绑定并开通使用</h1>
-<p class="who">WorkBuddy 接入 · <span id="who"></span></p>
+<p class="who"><span id="new-account" hidden>${esc(message)}<br></span>账号 <strong id="who"></strong><span id="get-account" hidden> · <a href="download" download>下载账号密码</a></span> · <button type="button" class="link" id="leave">用自己的账号登录</button></p>
 <fieldset id="packs" aria-label="选择充值档位"></fieldset>
 <div class="checkout" id="checkout"><span>支付宝</span><button class="main" id="pay"></button></div>
 <p class="note" id="pay-note">付款后进入你的网站钱包，按实际用量扣减，不自动续费。积分为展示单位，以到账余额为准。</p>
@@ -75,7 +75,7 @@ export function page({ nonce, site, base, code, signedIn, groups, group, verify,
 <label>计费方式<select name="group">${options}</select></label>
 <button class="main" id="plan-submit">完成配置</button>
 </form></section>
-<section id="done" hidden><h1>配置完成</h1><p id="summary"></p><p id="kept" hidden></p><p>请完全退出 WorkBuddy 再重新打开，然后在模型列表里选择。这个页面可以关闭了。</p></section>
+<section id="done" hidden><h1>配置完成</h1><p id="saved" hidden>${esc(message)}<br>账号 <strong></strong> · <a target="_blank" rel="noopener noreferrer">查看并下载账号密码</a></p><p id="summary"></p><p id="kept" hidden></p><p>请完全退出 WorkBuddy 再重新打开，然后在模型列表里选择。这个页面可以关闭了。</p></section>
 <div id="error" role="alert"></div>
 </main>
 <script nonce="${nonce}">
@@ -119,7 +119,9 @@ function advance(state) {
   if (!state.ready) {
     show('buy');
     $('who').textContent = state.email;
-    if (!$('packs').children.length) drawPacks(state.packs);
+    $('new-account').hidden = $('get-account').hidden = !state.auto;
+    $('leave').hidden = !state.auto;
+    if ($('packs').dataset.for !== state.email) { $('packs').dataset.for = state.email; drawPacks(state.packs); }
     $('checkout').hidden = $('pay-note').hidden = !state.packs.length;
     if (!state.packs.length) $('error').textContent = '支付宝充值暂未开放，请用兑换码或联系客服。';
     return false;
@@ -128,10 +130,11 @@ function advance(state) {
   const select = planForm.group;
   if (state.plan && !select.querySelector('[value=plan]')) {
     select.prepend(new Option('使用套餐：' + state.plan, 'plan', true, true));
-    select.value = 'plan';
+    if (!${fixed ? 'true' : 'false'}) select.value = 'plan';
   }
   $('wallet').textContent = (state.plan ? '已开通「' + state.plan + '」，' : '') + '账户余额 ¥' + state.balance + '。';
   show('plan');
+  if (state.auto) planForm.requestSubmit(); // 自动开的账号付完款直接配好，不用再点
   return true;
 }
 function el(tag, cls, text) {
@@ -205,6 +208,13 @@ $('pay').onclick = () => run($('pay'), '正在生成付款码…', async () => {
   $('qr').hidden = false; $('checkout').hidden = true;
   watch();
 });
+$('leave').onclick = () => run($('leave'), '请稍候…', async () => {
+  await post('leave', {});
+  clearTimeout(timer);
+  $('qr').hidden = true;
+  setMode('login');
+  show('auth');
+});
 $('recheck').onclick = () => run($('recheck'), '正在查询…', async () => {
   if (!advance(await post('account', {}))) throw Error('还没有查到套餐或余额。请确认商城登录的是同一个账号，并且已经付款成功。');
 });
@@ -234,6 +244,11 @@ planForm.onsubmit = e => {
   run($('plan-submit'), '处理中…', async () => {
     const r = await post('finish', {group: planForm.group.value});
     $('summary').textContent = '已添加 ' + r.models.length + ' 个模型：' + r.models.join('、');
+    if (r.accountUrl) {
+      $('saved').querySelector('strong').textContent = r.account;
+      $('saved').querySelector('a').href = r.accountUrl;
+      $('saved').hidden = false;
+    }
     if (r.keptExisting) {
       $('kept').textContent = '这些同名模型保留了你原来的配置：' + r.keptExisting.join('、');
       $('kept').hidden = false;

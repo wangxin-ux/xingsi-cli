@@ -1,6 +1,6 @@
 ---
 name: xingsi
-description: 把星思云站（xs.xinxinyuntu.top）的 GPT、Gemini、Kimi、GLM 等模型接入 WorkBuddy：用兑换码自动开号，或注册登录后支付宝充值，自动建 Key、写入模型配置，也可查余额、充值、同步模型和还原。仅在用户明确要求安装、配置或管理星思云站时使用。
+description: 把星思云站（xs.xinxinyuntu.top）的 GPT、Gemini、Kimi、GLM 等模型接入 WorkBuddy：自动开号不用注册，用兑换码或支付宝付款开通，自动建 Key、写入模型配置，也可查余额、充值、同步模型和还原。仅在用户明确要求安装、配置或管理星思云站时使用。
 ---
 
 # 星思云站 · WorkBuddy 接入
@@ -23,14 +23,14 @@ node <skill_dir>/scripts/xingsi.mjs setup --background [--code <兑换码>]
 node <skill_dir>/scripts/xingsi.mjs wait --timeout 90
 ```
 
-用户有兑换码就一定带上 `--code`：不用注册，会自动创建账号、兑换并配好。
+不管有没有兑换码，都会自动创建账号，不用注册。用户有兑换码就一定带上 `--code`，会直接兑换并配好；没有码就在网页里选一档付款，付完自动配好。
 
 1. `setup` 返回 `status: "done"` 就是配好了，不用再运行 `wait`。
    - `created` 为 `true`：把 `message` 原样告诉用户（“已为您自动创建账号，请记住您的账号密码。”），再告诉用户账号名 `account`，并说明密码在刚打开的网页里，可以点「下载账号密码」保存。网页没有自动打开就把 `accountUrl` 给用户，这个地址只能在本机使用。你看不到密码，不要猜，也不要去文件里找。
    - `topUp` 为 `true`：已充进原来的账号，继续用就行。
-2. 返回 `status: "waiting"` 时，浏览器会自动打开。告诉用户在网页里注册或登录，再选一档用支付宝付款（新人可选 ¥0.1 体验包，每台电脑限购一次）。也可以在网页里点「前往套餐商城」买套餐，或填兑换码。账户已有余额或套餐时会直接进入下一步。没有自动打开就把 `url` 给用户，这个地址只能在本机使用。
+2. 返回 `status: "waiting"` 时，浏览器会自动打开。告诉用户账号已自动建好，在网页里选一档用支付宝付款就行（新人可选 ¥0.1 体验包，每台电脑限购一次）；付款前先点「下载账号密码」保存。已有账号可以点「用自己的账号登录」。如果网页显示的是注册和登录，就请用户先注册或登录。也可以在网页里点「前往套餐商城」买套餐，或填兑换码。账户已有余额或套餐时会直接进入下一步。没有自动打开就把 `url` 给用户，这个地址只能在本机使用。
 3. 接着运行 `wait`。仍返回 `waiting` 就再运行一次，网页 30 分钟内有效，不要重新运行 `setup`。
-4. 完成后告诉用户：添加了哪些模型（`models`）、余额（`balance`）或套餐（`subscriptions`）。
+4. 完成后告诉用户（`created` 为 `true` 时同样按第 1 步说明账号密码）：添加了哪些模型（`models`）、余额（`balance`）或套餐（`subscriptions`）。
 5. `restartRequired` 为 `true` 时，提醒用户完全退出 WorkBuddy 再打开。
 6. 有 `keptExisting` 时，说明这些同名模型保留了用户原来的配置，问用户要不要改用星思云站。同意后运行 `sync --replace`。
 7. `unsupported` 里的模型不能在 WorkBuddy 使用，例如 Claude 只支持 Anthropic Messages 协议。
