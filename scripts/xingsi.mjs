@@ -6,17 +6,22 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { page } from './page.mjs';
 
-const VERSION = '1.0.0';
+const qrcode = createRequire(import.meta.url)('./qrcode.cjs');
+
+const VERSION = '1.1.0';
 const SELF = fileURLToPath(import.meta.url);
 const BASE = siteBase(process.env.XINGSI_BASE || 'https://xs.xinxinyuntu.top');
 const HOME = process.env.XINGSI_HOME || path.join(os.homedir(), '.xingsi');
 const CONFIG = path.join(HOME, 'config.json');
 const STATE = path.join(HOME, 'setup-state.json');
-const PAGE_MINUTES = 15;
+const PAGE_MINUTES = 30;
+const STARTER_YUAN = '9.90'; // 首充包金额
+const QR_REUSE_MS = 20 * 60000; // 站点订单默认 30 分钟超时，二维码 20 分钟内重复使用
 
 class Fail extends Error {
   constructor(message, status = 0) { super(message); this.status = status; }
@@ -76,16 +81,17 @@ const plaza = () => call('/api/public/plaza').then(r => r.data.models || []);
 
 const speaksChat = model => (model.endpoints || []).some(e => e.protocol === 'chat');
 
-// 有 Chat 模型的计费分组，可用模型最多的排第一，作为默认分组。
+// 有 Chat 模型的计费分组。默认用「按倍率计费」（按 Token 扣费），所以排在最前，其次看可用模型数。
 function billingGroups(models) {
   const groups = new Map();
   for (const model of models.filter(speaksChat)) {
     for (const g of model.group_prices || []) {
-      if (!groups.has(g.id)) groups.set(g.id, { id: g.id, name: g.name, count: 0 });
+      if (!groups.has(g.id)) groups.set(g.id, { id: g.id, name: g.name, billing: g.billing, count: 0 });
       groups.get(g.id).count++;
     }
   }
-  return [...groups.values()].sort((a, b) => b.count - a.count);
+  const token = g => Number(g.billing === 'token');
+  return [...groups.values()].sort((a, b) => token(b) - token(a) || b.count - a.count);
 }
 
 // Key 实际能用的模型，去掉 WorkBuddy 用不了的（Claude 只接受 Messages 协议，生图模型没有对话接口）。
@@ -218,6 +224,26 @@ function openBrowser(url) {
   child.unref();
 }
 
+function qrSvg(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  return qr.createSvgTag({ cellSize: 5, margin: 10, scalable: true });
+}
+
+// 站点优先返回支付宝二维码；当面付不可用时返回已签名的网页收银台参数，拼成链接打开。
+function paymentView(order) {
+  if (/^https:\/\/qr\.alipay\.com\/[A-Za-z0-9_-]{6,200}$/.test(order.qr_code || '')) {
+    return { amount: order.amount, link: order.qr_code, svg: qrSvg(order.qr_code) };
+  }
+  const url = new URL(order.gateway || 'about:blank');
+  if (!/^openapi(-sandbox\.dl)?\.alipay(dev)?\.com$/.test(url.hostname) || url.protocol !== 'https:' || !order.fields?.sign) {
+    throw new Fail('支付宝没有返回有效的付款信息，请稍后重试');
+  }
+  for (const [k, v] of Object.entries(order.fields)) url.searchParams.set(k, v);
+  return { amount: order.amount, link: url.href };
+}
+
 async function setupPage(options, onReady) {
   const [catalog, site] = await Promise.all([plaza(), call('/api/session').then(r => r.data)]);
   const groups = billingGroups(catalog);
@@ -226,16 +252,48 @@ async function setupPage(options, onReady) {
 
   const token = crypto.randomBytes(24).toString('base64url');
   const nonce = crypto.randomBytes(16).toString('base64');
-  let cookie = '', email = '', subscription = null, made = null, busy = false;
+  let cookie = '', email = '', subscription = null, made = null, paid = false, turn = Promise.resolve();
+  const orders = []; // 本次打开的充值单，新的在前
 
   const signedIn = () => { if (!cookie) throw new Fail('请先登录', 401); };
   const accept = result => {
     if (result.data.must_change_password) throw new Fail(`请先到 ${BASE} 登录并修改默认密码，再回来继续`);
     cookie = result.cookie;
     if (!cookie) throw new Fail('登录没有成功，请重试');
-    return { ok: true };
+    return account();
+  };
+  // 能不能继续：有生效套餐、刚付过款，或钱包里本来就有余额（新用户赠送的体验金不算）。
+  const account = async () => {
+    const [store, view] = await Promise.all([
+      call('/api/store', { cookie }).then(r => r.data), call('/api/subscription', { cookie }).then(r => r.data)]);
+    const active = (view.subscriptions || []).filter(s => s.status === 'active');
+    const plan = active.find(s => String(s.id) === String(subscription)) || active[0];
+    subscription = plan?.id ?? null;
+    const wallet = Number(store.wallet) || 0;
+    const gift = Number(site.registration?.signup_gift) || 0;
+    return { ready: paid || Boolean(plan) || (wallet >= 1 && wallet > gift), balance: wallet.toFixed(2),
+      plan: plan?.plan_name || null, canPay: Boolean(store.payment?.enabled) };
   };
   const routes = {
+    account: () => { signedIn(); return account(); },
+    pay: async () => {
+      signedIn();
+      if (!orders[0] || Date.now() - orders[0].at > QR_REUSE_MS) {
+        const { data } = await call('/api/payments/alipay/checkout', { method: 'POST', cookie,
+          body: { amount: STARTER_YUAN, nonce: crypto.randomUUID() } });
+        orders.unshift({ id: data.order_id, at: Date.now(), view: paymentView(data) });
+      }
+      return orders[0].view;
+    },
+    // 换过二维码时客户可能付的是旧的那张，所以每一单都查。
+    paid: async () => {
+      signedIn();
+      const states = await Promise.all(orders.map(o =>
+        call('/api/payments/alipay/query', { method: 'POST', cookie, body: { order_id: o.id } }).then(r => r.data.status)));
+      if (states.includes('paid')) { paid = true; return account(); }
+      if (states[0] === 'closed') { orders.length = 0; return { ready: false, closed: true }; }
+      return { ready: false };
+    },
     code: p => call('/api/register/code', { method: 'POST', body: { email: p.email } }).then(() => ({ ok: true })),
     register: async p => {
       email = p.email;
@@ -256,18 +314,21 @@ async function setupPage(options, onReady) {
       signedIn();
       const r = await action(cookie, 'code.redeem', { code: p.code });
       subscription = r.subscription_id || r.result?.subscription_id || r.delivered?.subscription_id || null;
-      return { ok: true, package: Boolean(subscription) };
+      paid = true;
+      return account();
     },
     finish: async p => {
       signedIn();
       if (!made) {
+        if (!(await account()).ready) throw new Fail('请先充值、购买套餐或使用兑换码');
+        const usePlan = Boolean(subscription) && p.group === 'plan';
         const group = groups.find(g => g.id === Number(p.group)) || wanted || groups[0];
-        if (!subscription && !group) throw new Fail('站点目前没有可用的计费分组，请联系客服');
-        const fields = subscription ? { billing: 'package', subscription_id: String(subscription) }
+        if (!usePlan && !group) throw new Fail('站点目前没有可用的计费分组，请联系客服');
+        const fields = usePlan ? { billing: 'package', subscription_id: String(subscription) }
           : { billing: 'wallet', group_id: group.id };
         const { secret } = await action(cookie, 'key.create', { label: 'WorkBuddy CLI', ...fields });
         const old = readJson(CONFIG);
-        made = { base: BASE, email, key: secret, billing: subscription ? '套餐' : group.name,
+        made = { base: BASE, email, key: secret, billing: usePlan ? '套餐' : group.name,
           oldKeys: [...new Set([...(old?.oldKeys || []), ...(old?.key ? [old.key] : [])])] };
         writePrivate(CONFIG, made); // 先存下来：后面写配置失败时可用 sync 重试，不会重复建 Key
       }
@@ -280,6 +341,12 @@ async function setupPage(options, onReady) {
 
   return new Promise((resolve, reject) => {
     let timer;
+    const expire = () => {
+      server.close();
+      server.closeAllConnections();
+      reject(new Fail(made ? 'Key 已建好但没有写完配置，请运行 sync' : '等待超时，请重新运行 setup。已付款的金额在账户余额里，重新登录即可继续'));
+    };
+    const extend = () => { clearTimeout(timer); timer = setTimeout(expire, PAGE_MINUTES * 60000); };
     const server = http.createServer(async (req, res) => {
       const reply = (status, body, type = 'application/json') => {
         res.writeHead(status, {
@@ -294,19 +361,23 @@ async function setupPage(options, onReady) {
       if (req.headers.host !== own || given !== token) return reply(404, { error: '页面不存在' });
       if (req.method === 'GET' && !name) {
         return reply(200, page({ nonce, site: site.site?.site_name || '星思云站', base: BASE, code: options.code || '',
-          groups, group: (wanted || groups[0])?.id, verify: site.registration?.email_verify !== false,
-          open: site.registration?.open !== false, gift: site.registration?.signup_gift }), 'text/html');
+          amount: Number(STARTER_YUAN), signedIn: Boolean(cookie), groups, group: (wanted || groups[0])?.id, verify: site.registration?.email_verify !== false,
+          open: site.registration?.open !== false }), 'text/html');
       }
       if (req.method !== 'POST' || !Object.hasOwn(routes, name) || req.headers.origin !== `http://${own}`
         || !(req.headers['content-type'] || '').startsWith('application/json')) return reply(404, { error: '页面不存在' });
-      if (busy) return reply(409, { error: '正在处理，请稍候' });
-      busy = true;
+      // 排队执行：自动核对付款时客户也可能在点按钮。
+      const previous = turn;
+      let release;
+      turn = new Promise(done => { release = done; });
+      await previous;
       try {
         let raw = '';
         for await (const chunk of req) {
           raw += chunk;
           if (raw.length > 20000) throw new Fail('提交内容过长');
         }
+        if (name !== 'paid') extend(); // 自动核对不算操作，免得没人用的网页一直开着
         const result = await routes[name](JSON.parse(raw || '{}'));
         reply(200, result);
         if (name === 'finish') {
@@ -317,13 +388,9 @@ async function setupPage(options, onReady) {
         }
       } catch (e) {
         reply(400, { error: e instanceof Fail ? e.message : '本机处理失败：' + e.message });
-      } finally { busy = false; }
+      } finally { release(); }
     });
-    timer = setTimeout(() => {
-      server.close();
-      server.closeAllConnections();
-      reject(new Fail(made ? 'Key 已建好但没有写完配置，请运行 sync' : '等待超时，请重新运行 setup'));
-    }, PAGE_MINUTES * 60000);
+    extend();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const url = `http://127.0.0.1:${server.address().port}/${token}/`;
@@ -411,9 +478,9 @@ function restore() {
 
 const HELP = `星思云站 CLI ${VERSION}（${BASE}）
 
-  setup               注册或登录、兑换、建 Key，并写入 WorkBuddy
+  setup               注册或登录、充值或兑换、建 Key，并写入 WorkBuddy
     --code <兑换码>     购买后拿到的兑换码，网页里会自动填好
-    --group <编号|名称>  指定计费分组，默认选可用模型最多的
+    --group <编号|名称>  指定计费分组，默认按倍率计费
     --models <a,b>     只添加这些模型
     --replace          同名模型改用星思云站（默认保留客户原来的）
     --new              重新登录并新建 Key
