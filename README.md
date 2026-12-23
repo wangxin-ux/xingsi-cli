@@ -4,13 +4,17 @@
 
 ## 让 WorkBuddy 自己安装
 
-**有兑换码：** 把这句话发给 WorkBuddy，换上你的码：
+**有兑换码：** 把这句话发给 WorkBuddy，把括号里换成你的码：
 
-> 用这个 Skill 帮我接入星思云站，我的兑换码是 XXXX：https://github.com/wangxin-ux/xingsi-cli/archive/refs/heads/main.zip
+> 下载这个 Skill 的最新版并覆盖安装，帮我接入星思云站，我的兑换码是（在这里填兑换码）：https://github.com/wangxin-ux/xingsi-cli/archive/refs/heads/main.zip
 
 会自动创建账号、兑换并配好。浏览器会打开一个本机网页，显示账号和密码，请点「下载账号密码」保存。以后买了新码，再发一次就会充进同一个账号。
 
-**没有兑换码：** 去掉“我的兑换码是 XXXX”这一句。浏览器会打开一个本机网页，账号已经自动建好：选一档用支付宝付款（新人有 ¥0.1 体验包，每台电脑限购一次），付完自动配好，默认按倍率计费。记得点「下载账号密码」保存。已有账号可以点「用自己的账号登录」。想买套餐可以从网页进入[套餐商城](https://xs.xinxinyuntu.top/#app/store)，用同一个账号购买后回来继续。已有余额或套餐的账号不用再付款。完成后完全退出 WorkBuddy，再重新打开。
+**没有兑换码：** 直接发这句：
+
+> 下载这个 Skill 的最新版并覆盖安装，帮我接入星思云站：https://github.com/wangxin-ux/xingsi-cli/archive/refs/heads/main.zip
+
+浏览器会打开一个本机网页，账号已经自动建好：选一档用支付宝付款（新人有 ¥0.1 体验包，每台电脑限购一次），付完自动配好，默认按倍率计费。记得点「下载账号密码」保存。已有账号可以点「用自己的账号登录」。想买套餐可以从网页进入[套餐商城](https://xs.xinxinyuntu.top/#app/store)，用同一个账号购买后回来继续。已有余额或套餐的账号不用再付款。完成后完全退出 WorkBuddy，再重新打开。
 
 ## 自己运行
 

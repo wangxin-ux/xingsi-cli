@@ -13,7 +13,7 @@ import { accountPage, page } from './page.mjs';
 
 const qrcode = createRequire(import.meta.url)('./qrcode.cjs');
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const SELF = fileURLToPath(import.meta.url);
 const BASE = siteBase(process.env.XINGSI_BASE || 'https://xs.xinxinyuntu.top');
 const HOME = process.env.XINGSI_HOME || path.join(os.homedir(), '.xingsi');
@@ -310,14 +310,15 @@ async function setupPage(options, onReady) {
   const orders = []; // 本次打开的充值单，新的在前
 
   // 不用注册：先自动建好账号，客户打开网页就能选档付款。建不了时才显示注册和登录。
-  let auto = null;
-  const current = sameSite();
+  let auto = null, fresh = false, byPack = false, before = null;
+  const previous = previousAccount();
   if (!options.login) {
     const saved = autoAccount(options);
+    fresh = !saved || Boolean(saved.unused);
     if (saved) {
       cookie = await loginAuto(saved).catch(e => { if (e.status === 401) return ''; throw e; });
       if (cookie) auto = saved.email;
-    } else if (options.new || !current?.key) {
+    } else {
       const made = await openAccount('');
       if (made) { cookie = made.cookie; auto = made.email; }
     }
@@ -343,7 +344,9 @@ async function setupPage(options, onReady) {
     subscription = plan?.id ?? null;
     const wallet = Number(store.wallet) || 0;
     const gift = Number(site.registration?.signup_gift) || 0;
-    return { email, auto: isAuto(), ready: paid || Boolean(plan) || (wallet >= 1 && wallet > gift), balance: wallet.toFixed(2),
+    before ??= { wallet, plans: active.length }; // 续费时要等到真的多出余额或套餐才算完成
+    const funded = options.topup ? wallet > before.wallet || active.length > before.plans : Boolean(plan) || (wallet >= 1 && wallet > gift);
+    return { email, auto: isAuto(), fresh, byPack, ready: paid || funded, balance: wallet.toFixed(2),
       plan: plan?.plan_name || null, packs: packViews(rules, trial) };
   };
   const routes = {
@@ -351,7 +354,7 @@ async function setupPage(options, onReady) {
     // 改用自己的账号
     leave: async () => {
       if (cookie) await call('/api/logout', { method: 'POST', cookie, body: {} }).catch(() => {});
-      cookie = ''; subscription = null; paid = false; orders.length = 0;
+      cookie = ''; subscription = null; paid = byPack = false; before = null; orders.length = 0;
       return { ok: true };
     },
     pay: async p => {
@@ -373,7 +376,7 @@ async function setupPage(options, onReady) {
       signedIn();
       const states = await Promise.all(orders.map(o =>
         call('/api/payments/alipay/query', { method: 'POST', cookie, body: { order_id: o.id } }).then(r => r.data.status)));
-      if (states.includes('paid')) { paid = true; return account(); }
+      if (states.includes('paid')) { paid = byPack = true; return account(); }
       if (states.length && states.every(x => x === 'closed')) { orders.length = 0; return { ready: false, closed: true }; }
       return { ready: false };
     },
@@ -407,18 +410,19 @@ async function setupPage(options, onReady) {
         const usePlan = Boolean(subscription) && p.group === 'plan';
         const group = groups.find(g => g.id === Number(p.group)) || wanted || groups[0];
         if (!usePlan && !group) throw new Fail('站点目前没有可用的计费分组，请联系客服');
+        const now = sameSite();
+        if (now?.key && now.email === email && !options.group && !usePlan && now.mode === 'wallet') made = now; // 续费：原来的 Key 接着用
         const fields = usePlan ? { billing: 'package', subscription_id: String(subscription) }
           : { billing: 'wallet', group_id: group.id };
-        const { secret } = await action(cookie, 'key.create', { label: 'WorkBuddy CLI', ...fields });
         // 先存下来：后面写配置失败时可用 sync 重试，不会重复建 Key
-        made = saveKey(email, secret, usePlan ? 'package' : 'wallet', usePlan ? '套餐' : group.name);
+        made ||= saveKey(email, (await action(cookie, 'key.create', { label: 'WorkBuddy CLI', ...fields })).secret, usePlan ? 'package' : 'wallet', usePlan ? '套餐' : group.name);
       }
       const written = await writeModels(made, options);
       const left = await balance(made.key).catch(() => ({}));
       await call('/api/logout', { method: 'POST', cookie, body: {} }).catch(() => {});
-      const page = isAuto() ? await showAccount({ noOpen: true }).catch(() => null) : null; // 这个网页马上关闭，另开一个给客户下载
+      const page = isAuto() && fresh ? await showAccount({ noOpen: true }).catch(() => null) : null; // 这个网页马上关闭，另开一个给客户下载
       return { status: 'done', account: email, billing: made.billing, ...left,
-        ...(isAuto() && { created: true, message: NEW_ACCOUNT, accountUrl: page?.url || null }), ...written };
+        ...(isAuto() && (fresh ? { created: true, message: NEW_ACCOUNT, accountUrl: page?.url || null, ...previous } : { topUp: true })), ...written };
     },
   };
 
@@ -500,7 +504,13 @@ const sameSite = () => { const c = readJson(CONFIG); return c?.base === BASE ? c
 function autoAccount(options) {
   const config = sameSite();
   const own = !options.new && config?.accounts?.find(a => a.email === config.email);
-  return own || ((options.new || !config?.key) && config?.accounts?.find(a => a.unused)) || null;
+  return own || config?.accounts?.find(a => a.unused) || null;
+}
+
+// 换到自动开的账号之前，这台电脑用的是客户自己注册的账号：告诉客户，那边的余额还在。
+function previousAccount() {
+  const config = sameSite();
+  return config?.key && !config.accounts?.some(a => a.email === config.email) ? { previousAccount: config.email } : {};
 }
 
 // 把自动开的账号设为当前账号。
@@ -541,9 +551,8 @@ const loginAuto = saved => call('/api/login', { method: 'POST', body: { name: sa
 
 // 不需要客户操作的配置：自动开号，或给之前自动开的账号续杯。不适用时返回 null。
 async function autoSetup(options) {
-  const saved = autoAccount(options), config = sameSite();
+  const saved = autoAccount(options), previous = previousAccount();
   if (!options.code && (!saved || saved.unused)) return null; // 还没付款：去开通页
-  if (!saved && config?.key && !options.new) return null; // 客户自己注册的账号：要登录后才能兑换
   if (options.group && !billingGroups(await plaza()).some(g => String(g.id) === options.group || g.name === options.group)) {
     throw new Fail('没有这个分组，请运行 groups 查看');
   }
@@ -583,7 +592,7 @@ async function autoSetup(options) {
   const page = !fresh ? null : await showAccount(options).catch(() => null); // 配置写失败也要先让客户拿到账号
   const written = await writeModels(current, options);
   return { status: 'done', account: current.email, billing: current.billing, ...await balance(current.key).catch(() => ({})),
-    ...(!fresh ? { topUp: Boolean(options.code) } : { created: true, message: NEW_ACCOUNT, accountUrl: page?.url || null }), ...written };
+    ...(!fresh ? { topUp: Boolean(options.code) } : { created: true, message: NEW_ACCOUNT, accountUrl: page?.url || null, ...previous }), ...written };
 }
 
 // 账号密码页：后台开一个本机网页，客户在上面查看、复制和下载。密码不输出到对话里。
@@ -638,19 +647,25 @@ async function startWorker(args, file) {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function setup(options, argv) {
+  if (/^[\sx_-]*$/i.test(options.code || '')) delete options.code; // 照抄示例里的 XXXX，等于没有码
   const config = savedConfig();
-  if (config && !options.new && !options.code && !options.group && !options.worker) {
+  if (config && !options.new && !options.code && !options.group && !options.worker && !options.login && !options.topup) {
     try {
-      const written = await writeModels(config, options);
-      return { status: 'done', reused: true, account: config.email, billing: config.billing,
-        ...await balance(config.key).catch(() => ({})), ...written };
+      const left = await balance(config.key);
+      if (Number(left.balance) > 0 || left.subscriptions.length) { // 用完了就往下走，打开网页续费
+        return { status: 'done', reused: true, account: config.email, billing: config.billing, ...left, ...await writeModels(config, options) };
+      }
+      options.topup = Boolean(config.accounts?.some(a => a.email === config.email));
     } catch (e) {
       if (![401, 403].includes(e.status)) throw e; // 只有 Key 确实失效才重新登录
     }
   }
   loadWorkbuddy(); // 配置文件有问题就先停下，不要等客户注册完才发现
 
-  if (!options.worker && !options.login) {
+  // 自己注册的账号换计费分组：只能登录那个账号来换
+  if (options.group && !options.code && !options.new && config && !config.accounts?.some(a => a.email === config.email)) options.login = true;
+
+  if (!options.worker && !options.login && !options.topup) {
     const result = await autoSetup(options);
     if (result) return result;
   }
@@ -662,7 +677,8 @@ async function setup(options, argv) {
     return null;
   }
   if (options.background) {
-    const state = await startWorker(argv.filter(a => a !== '--background'), STATE);
+    const args = argv.filter(a => a !== '--background' && a !== '--topup');
+    const state = await startWorker([...args, ...(options.topup ? ['--topup'] : [])], STATE);
     return { status: state.status, url: state.url, next: '请客户在打开的网页里选一档付款，然后运行 wait' };
   }
   return setupPage(options, url => console.error(`请在浏览器里选一档付款（${PAGE_MINUTES} 分钟内有效）：\n${url}\n`));
@@ -721,14 +737,14 @@ const HELP = `星思云站 CLI ${VERSION}（${BASE}）
   sync                按站点最新模型更新 WorkBuddy（也支持 --models、--replace）
   groups              列出计费分组
   test [--model id]   发一条真实请求测试（会产生少量费用）
-  recharge            打开充值页面
+  recharge            打开网页选档续费，付完用 wait 等结果
   restore             移除本工具写入的模型，其他配置不动`;
 
 async function main() {
   const argv = process.argv.slice(2);
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     code: { type: 'string' }, group: { type: 'string' }, models: { type: 'string' }, model: { type: 'string' },
-    timeout: { type: 'string' }, worker: { type: 'string' }, replace: { type: 'boolean' }, new: { type: 'boolean' }, login: { type: 'boolean' },
+    timeout: { type: 'string' }, worker: { type: 'string' }, replace: { type: 'boolean' }, new: { type: 'boolean' }, login: { type: 'boolean' }, topup: { type: 'boolean' },
     background: { type: 'boolean' }, 'no-open': { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } });
   const options = { ...values, noOpen: values['no-open'], only: values.models?.split(',').map(s => s.trim()).filter(Boolean) };
@@ -746,6 +762,10 @@ async function main() {
     groups: async () => billingGroups(await plaza()),
     test: () => test(options),
     recharge: () => {
+      const config = needConfig();
+      if (config.accounts?.some(a => a.email === config.email)) { // 自动开的账号：不用登录，直接在开通页选档付款
+        return setup({ ...options, topup: true, background: !options.worker }, argv);
+      }
       const url = `${BASE}/#app/recharge`;
       if (!options.noOpen) openBrowser(url);
       return { url };

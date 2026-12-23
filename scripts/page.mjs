@@ -119,7 +119,8 @@ function advance(state) {
   if (!state.ready) {
     show('buy');
     $('who').textContent = state.email;
-    $('new-account').hidden = $('get-account').hidden = !state.auto;
+    $('new-account').hidden = !(state.auto && state.fresh);
+    $('get-account').hidden = !state.auto;
     $('leave').hidden = !state.auto;
     if ($('packs').dataset.for !== state.email) { $('packs').dataset.for = state.email; drawPacks(state.packs); }
     $('checkout').hidden = $('pay-note').hidden = !state.packs.length;
@@ -130,7 +131,7 @@ function advance(state) {
   const select = planForm.group;
   if (state.plan && !select.querySelector('[value=plan]')) {
     select.prepend(new Option('使用套餐：' + state.plan, 'plan', true, true));
-    if (!${fixed ? 'true' : 'false'}) select.value = 'plan';
+    select.value = ${fixed ? 'true' : 'false'} || state.byPack ? '${esc(group)}' : 'plan'; // 刚充了余额就按余额扣
   }
   $('wallet').textContent = (state.plan ? '已开通「' + state.plan + '」，' : '') + '账户余额 ¥' + state.balance + '。';
   show('plan');
