@@ -13,12 +13,14 @@ import { accountPage, page } from './page.mjs';
 
 const qrcode = createRequire(import.meta.url)('./qrcode.cjs');
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const SELF = fileURLToPath(import.meta.url);
 const BASE = siteBase(process.env.XINGSI_BASE || 'https://xs.xinxinyuntu.top');
 const HOME = process.env.XINGSI_HOME || path.join(os.homedir(), '.xingsi');
 const CONFIG = path.join(HOME, 'config.json');
 const STATE = path.join(HOME, 'setup-state.json');
+const WECHAT = 'junc041011'; // 客服微信
+const RENEWAL = `续费：打开 ${BASE}/#app/wallet ，用这个账号登录，点顶部「钱包」→「金额充值」；也可以加客服微信 ${WECHAT} 充值。`;
 const PENDING = path.join(HOME, 'pending-account.json');
 const ACCOUNT_STATE = path.join(HOME, 'account-page.json');
 const PAGE_MINUTES = 30;
@@ -422,7 +424,7 @@ async function setupPage(options, onReady) {
       await call('/api/logout', { method: 'POST', cookie, body: {} }).catch(() => {});
       const page = isAuto() && fresh ? await showAccount({ noOpen: true }).catch(() => null) : null; // 这个网页马上关闭，另开一个给客户下载
       return { status: 'done', account: email, billing: made.billing, ...left,
-        ...(isAuto() && (fresh ? { created: true, message: NEW_ACCOUNT, accountUrl: page?.url || null, ...previous } : { topUp: true })), ...written };
+        ...(isAuto() && (fresh ? { created: true, message: NEW_ACCOUNT, warning: SCREENSHOT, accountUrl: page?.url || null, ...previous } : { topUp: true })), renewal: RENEWAL, ...written };
     },
   };
 
@@ -441,7 +443,7 @@ async function setupPage(options, onReady) {
       if (req.headers.host !== own || given !== token) return reply(404, { error: '页面不存在' });
       if (req.method === 'GET' && !name) {
         return reply(200, page({ nonce, site: site.site?.site_name || '星思云站', base: BASE, code: options.code || '',
-          signedIn: Boolean(cookie), message: NEW_ACCOUNT, fixed: Boolean(wanted), groups, group: (wanted || groups[0])?.id, verify: site.registration?.email_verify !== false,
+          signedIn: Boolean(cookie), message: NEW_ACCOUNT, wechat: WECHAT, fixed: Boolean(wanted), groups, group: (wanted || groups[0])?.id, verify: site.registration?.email_verify !== false,
           open: site.registration?.open !== false }), 'text/html');
       }
       if (req.method === 'GET' && name === 'download' && isAuto()) {
@@ -462,7 +464,9 @@ async function setupPage(options, onReady) {
         }
         if (name !== 'paid') extend(); // 自动核对不算操作，免得没人用的网页一直开着
         const result = await routes[name](JSON.parse(raw || '{}'));
-        reply(200, result);
+        // 密码只给网页显示，不进结果，免得出现在对话里
+        const shown = name === 'finish' && result.created && sameSite().accounts.find(a => a.email === result.account);
+        reply(200, shown ? { ...result, password: shown.password } : result);
         if (name === 'finish') {
           clearTimeout(timer);
           server.close(() => resolve(result));
@@ -486,6 +490,7 @@ async function setupPage(options, onReady) {
 // ---------- 有兑换码：自动开号，不用注册 ----------
 
 const NEW_ACCOUNT = '已为您自动创建账号，请记住您的账号密码。';
+const SCREENSHOT = '⚠ 重要：账号和密码显示在刚打开的网页上，请立即截屏保存！账号没有绑定邮箱，忘了密码无法自己找回。';
 
 function strongPassword() {
   const sets = ['abcdefghijkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '!@#%*-_=+']; // 去掉了 0O1lI 这类易混字符
@@ -592,7 +597,7 @@ async function autoSetup(options) {
   const page = !fresh ? null : await showAccount(options).catch(() => null); // 配置写失败也要先让客户拿到账号
   const written = await writeModels(current, options);
   return { status: 'done', account: current.email, billing: current.billing, ...await balance(current.key).catch(() => ({})),
-    ...(!fresh ? { topUp: Boolean(options.code) } : { created: true, message: NEW_ACCOUNT, accountUrl: page?.url || null, ...previous }), ...written };
+    ...(!fresh ? { topUp: Boolean(options.code) } : { created: true, message: NEW_ACCOUNT, warning: SCREENSHOT, accountUrl: page?.url || null, ...previous }), renewal: RENEWAL, ...written };
 }
 
 // 账号密码页：后台开一个本机网页，客户在上面查看、复制和下载。密码不输出到对话里。
@@ -603,7 +608,7 @@ async function showAccount(options) {
 }
 
 const accountText = accounts => '\uFEFF' + ['星思云站账号', `登录网址：${BASE}`, '',
-  ...accounts.flatMap(a => [`账号：${a.email}`, `密码：${a.password}`, '']), '请妥善保管，不要发给别人。'].join('\r\n');
+  ...accounts.flatMap(a => [`账号：${a.email}`, `密码：${a.password}`, '']), RENEWAL, '', '请妥善保管，不要发给别人。'].join('\r\n');
 const DOWNLOAD = { 'Content-Disposition': `attachment; filename="xingsi-account.txt"; filename*=UTF-8''${encodeURIComponent('星思云站账号.txt')}` };
 
 function serveAccount(options) {
@@ -614,7 +619,7 @@ function serveAccount(options) {
     const reply = pageReply(res, nonce);
     const [, given, name] = req.url.split('/');
     if (req.method !== 'GET' || req.headers.host !== `127.0.0.1:${server.address().port}` || given !== token) return reply(404, { error: '页面不存在' });
-    if (!name) return reply(200, accountPage({ nonce, base: BASE, accounts, message: NEW_ACCOUNT }), 'text/html');
+    if (!name) return reply(200, accountPage({ nonce, base: BASE, accounts, message: NEW_ACCOUNT, wechat: WECHAT }), 'text/html');
     if (name === 'download') {
       return reply(200, accountText(accounts), 'text/plain', DOWNLOAD);
     }
@@ -653,7 +658,7 @@ async function setup(options, argv) {
     try {
       const left = await balance(config.key);
       if (Number(left.balance) > 0 || left.subscriptions.length) { // 用完了就往下走，打开网页续费
-        return { status: 'done', reused: true, account: config.email, billing: config.billing, ...left, ...await writeModels(config, options) };
+        return { status: 'done', reused: true, account: config.email, billing: config.billing, ...left, renewal: RENEWAL, ...await writeModels(config, options) };
       }
       options.topup = Boolean(config.accounts?.some(a => a.email === config.email));
     } catch (e) {
@@ -766,7 +771,7 @@ async function main() {
       if (config.accounts?.some(a => a.email === config.email)) { // 自动开的账号：不用登录，直接在开通页选档付款
         return setup({ ...options, topup: true, background: !options.worker }, argv);
       }
-      const url = `${BASE}/#app/recharge`;
+      const url = `${BASE}/#app/wallet`;
       if (!options.noOpen) openBrowser(url);
       return { url };
     },

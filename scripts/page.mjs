@@ -35,9 +35,26 @@ main.wide{max-width:1180px;padding:32px 36px}
 #qr{text-align:center;margin-top:16px}#qr-image{width:220px;max-width:100%;margin:0 auto 10px;background:#fff;border-radius:8px;overflow:hidden}#qr-image svg{display:block;width:100%;height:auto}#qr p{margin:4px 0;font-size:14px}
 a,.link{color:var(--main);text-underline-offset:3px}.link{padding:0;border:0;text-decoration:underline}
 .other{margin:20px 0 14px;font-size:14px}details{border-top:1px solid var(--line);padding-top:14px}summary{cursor:pointer;font-size:14px}details form{margin-top:12px}
+.warn{margin:14px 0;padding:12px 14px;border:2px solid var(--bad);border-radius:8px;color:var(--bad);font-weight:700}
+.account{border:1px solid var(--main);border-radius:8px;margin-bottom:16px}
+.cred{display:flex;align-items:center;gap:12px;padding:12px 14px}.cred+.cred{border-top:1px solid var(--line)}
+.cred span{color:var(--muted);font-size:14px;white-space:nowrap}.cred code{flex:1;min-width:0;font:600 16px/1.5 Consolas,Menlo,monospace;overflow-wrap:anywhere}
+.cred button{padding:5px 12px;font-size:14px;white-space:nowrap}
+.renew{margin:16px 0;padding:12px 14px;border:1px solid var(--line);border-radius:8px}.renew ol{margin:6px 0 0;padding-left:20px}.renew li{overflow-wrap:anywhere}
 `;
 
-export function page({ nonce, site, base, code, signedIn, message, fixed, groups, group, verify, open }) {
+const WARNING = '请立即截屏保存账号和密码！账号没有绑定邮箱，忘了密码无法自己找回。';
+const credential = (label, value = '') => `<div class="cred"><span>${label}</span><code>${esc(value)}</code><button type="button" data-copy="${esc(value)}">复制</button></div>`;
+const renewal = (base, wechat) => `<div class="renew"><strong>用完了怎么续费</strong>
+<ol><li>打开 <a href="${esc(base)}/#app/wallet" target="_blank" rel="noopener noreferrer">${esc(new URL(base).host)}</a>，用这个账号登录，点顶部「钱包」→「金额充值」。</li>
+<li>或者加客服微信 <b>${esc(wechat)}</b> 充值。</li></ol></div>`;
+const COPY = `document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '已复制'; }
+  catch { b.textContent = '请手动复制'; }
+  setTimeout(() => { b.textContent = '复制'; }, 1500);
+});`;
+
+export function page({ nonce, site, base, code, signedIn, message, wechat, fixed, groups, group, verify, open }) {
   const options = groups.map(g =>
     `<option value="${esc(g.id)}"${g.id === group ? ' selected' : ''}>${esc(g.name)}（${g.count} 个模型）</option>`).join('');
   return `<!doctype html>
@@ -75,7 +92,9 @@ export function page({ nonce, site, base, code, signedIn, message, fixed, groups
 <label>计费方式<select name="group">${options}</select></label>
 <button class="main" id="plan-submit">完成配置</button>
 </form></section>
-<section id="done" hidden><h1>配置完成</h1><p id="saved" hidden>${esc(message)}<br>账号 <strong></strong> · <a target="_blank" rel="noopener noreferrer">查看并下载账号密码</a></p><p id="summary"></p><p id="kept" hidden></p><p>请完全退出 WorkBuddy 再重新打开，然后在模型列表里选择。这个页面可以关闭了。</p></section>
+<section id="done" hidden><h1>配置完成</h1><div id="saved" hidden><p>${esc(message)}</p><div class="warn" role="alert">⚠ ${WARNING}</div>
+<div class="account">${credential('账号')}${credential('密码')}</div><p><a target="_blank" rel="noopener noreferrer">下载账号密码</a></p></div>
+${renewal(base, wechat)}<p id="summary"></p><p id="kept" hidden></p><p>请完全退出 WorkBuddy 再重新打开，然后在模型列表里选择。这个页面可以关闭了。</p></section>
 <div id="error" role="alert"></div>
 </main>
 <script nonce="${nonce}">
@@ -84,6 +103,7 @@ const authForm = $('auth-form'), codeForm = $('code-form'), planForm = $('plan-f
 const verify = ${verify ? 'true' : 'false'};
 let mode, previewed = '', timer = 0;
 
+${COPY}
 async function post(name, body) {
   let res;
   try {
@@ -245,9 +265,13 @@ planForm.onsubmit = e => {
   run($('plan-submit'), '处理中…', async () => {
     const r = await post('finish', {group: planForm.group.value});
     $('summary').textContent = '已添加 ' + r.models.length + ' 个模型：' + r.models.join('、');
-    if (r.accountUrl) {
-      $('saved').querySelector('strong').textContent = r.account;
-      $('saved').querySelector('a').href = r.accountUrl;
+    if (r.password) {
+      $('saved').querySelectorAll('.cred').forEach((row, i) => {
+        const value = [r.account, r.password][i];
+        row.querySelector('code').textContent = row.querySelector('button').dataset.copy = value;
+      });
+      const link = $('saved').querySelector('a');
+      if (r.accountUrl) link.href = r.accountUrl; else link.parentElement.hidden = true;
       $('saved').hidden = false;
     }
     if (r.keptExisting) {
@@ -263,33 +287,24 @@ ${signedIn ? "post('account', {}).then(advance, e => { $('error').textContent = 
 }
 
 // 自动创建的账号：查看、复制、下载
-export function accountPage({ nonce, base, accounts, message }) {
-  const row = (label, value) => `<div class="cred"><span>${label}</span><code>${esc(value)}</code><button type="button" data-copy="${esc(value)}">复制</button></div>`;
-  const block = a => `<div class="account">${row('账号', a.email)}${row('密码', a.password)}</div>`;
+export function accountPage({ nonce, base, accounts, message, wechat }) {
+  const block = a => `<div class="account">${credential('账号', a.email)}${credential('密码', a.password)}</div>`;
   const [latest, ...older] = accounts;
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>您的星思云站账号</title>
 <style nonce="${nonce}">${CSS}
-.account{border:1px solid var(--main);border-radius:8px;margin-bottom:16px}
-.cred{display:flex;align-items:center;gap:12px;padding:12px 14px}.cred+.cred{border-top:1px solid var(--line)}
-.cred span{color:var(--muted);font-size:14px;white-space:nowrap}.cred code{flex:1;min-width:0;font:600 16px/1.5 Consolas,Menlo,monospace;overflow-wrap:anywhere}
-.cred button{padding:5px 12px;font-size:14px;white-space:nowrap}
 a.main{display:block;text-align:center;padding:11px 16px;border-radius:8px;background:var(--main);color:var(--on);font-weight:600;text-decoration:none}
-.after{margin:16px 0 0;font-size:14px}details{margin-top:18px}details .account{margin-top:12px;border-color:var(--line)}
+details{margin-top:18px}details .account{margin-top:12px;border-color:var(--line)}
 </style></head><body><main>
 <h1>${esc(message)}</h1>
-<p>登录网站查余额、充值、买套餐时要用到。这个账号没有绑定邮箱，忘记密码只能联系客服。</p>
+<div class="warn" role="alert">⚠ ${WARNING}</div>
 ${block(latest)}
 <a class="main" href="download" download>下载账号密码</a>
-<p class="after">登录网址：<a href="${esc(base)}/#app/overview" target="_blank" rel="noopener noreferrer">${esc(new URL(base).host)}</a></p>
+${renewal(base, wechat)}
 ${older.length ? `<details><summary>这台电脑上以前创建的账号（${older.length}）</summary>${older.map(block).join('')}</details>` : ''}
 </main>
 <script nonce="${nonce}">
-document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
-  try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = '已复制'; }
-  catch { b.textContent = '请手动复制'; }
-  setTimeout(() => { b.textContent = '复制'; }, 1500);
-});
+${COPY}
 </script></body></html>`;
 }

@@ -1,6 +1,6 @@
 {
   "name": "xingsi-cli",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "星思云站 CLI：注册、兑换、建 Key，一步接入 WorkBuddy",
   "type": "module",
   "bin": { "xingsi": "scripts/xingsi.mjs" },
